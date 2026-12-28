@@ -299,6 +299,13 @@ public final class DriverTest {
         c.set(10, 12);
         r.seconds(2).stop();
         tone("treble changed in Sound settings: it's the owner's", c.tone(), 10, 10, 12);
+        c = car(true, true);
+        c.driver = 2;
+        c.load();
+        r = new Run(c).seconds(10);
+        c.set(10, 12);
+        r.seconds(2).stop();
+        tone("treble changed on driver 2: their own bass stays theirs", c.tone(), 8, 10, 12);
 
         // the power cut while boosted
         c = car(true, true);

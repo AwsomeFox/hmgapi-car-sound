@@ -98,11 +98,11 @@ public final class Owner {
         car.keep(d, null);
     }
 
-    /** the tone was changed in the car's Sound settings since Car Sound last set it: that's the new base, less the steps Car Sound adds now */
+    /** the tone was changed in the car's Sound settings since Car Sound last set it: the controls that moved are the new base, less the steps Car Sound adds now */
     public boolean changed(int[] cur, int[] steps, int max) {
         if (sent == null || cur == null || Arrays.equals(cur, sent)) return false;
-        base = new int[cur.length];
-        for (int i = 0; i < cur.length; i++) base[i] = Math.max(0, Math.min(max, cur[i] - steps[i]));
+        base = base.clone();
+        for (int i = 0; i < cur.length; i++) if (cur[i] != sent[i]) base[i] = Math.max(0, Math.min(max, cur[i] - steps[i]));
         car.keep(driver, base);
         sent = cur.clone();
         return true;

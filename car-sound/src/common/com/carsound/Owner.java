@@ -31,6 +31,8 @@ public final class Owner {
         /** for a driver the car doesn't have now; null when it can't be read */
         int[] stored(int driver);
         void store(int driver, int[] value);
+        /** whether 1.0.0's file for own is for the driver whose stored value this is */
+        boolean ours(int[] value, int[] own);
     }
 
     public int driver = UNKNOWN;
@@ -66,7 +68,7 @@ public final class Owner {
                 left.put(driver, new int[][] { sent, base });
             }
             driver = now;
-            move(car, now);
+            move(car, now, same);
             if (!same) {
                 base = null;
                 sent = null;
@@ -86,13 +88,30 @@ public final class Owner {
         return true;
     }
 
-    /** a setting's files after a switch: the one from before the driver was known (or from 1.0.0) is this driver's, the others' are put back */
-    public static void move(Car car, int now) {
-        if (car.kept(UNKNOWN) != null) {
-            if (car.kept(now) == null) car.give(now);
+    /**
+     * A setting's files after a switch: the others' are put back, and the one from before the driver
+     * was known, or from 1.0.0, goes to the driver it's for.
+     * @param same it's this driver's: from this run, or there's no telling
+     */
+    public static void move(Car car, int now, boolean same) {
+        int[] own = car.kept(UNKNOWN);
+        if (own != null) {
+            int d = same ? now : whose(car, now, own);
+            if (d != UNKNOWN && car.kept(d) == null) car.give(d);
             else car.keep(UNKNOWN, null);
         }
         for (int d = 0; d < DRIVERS; d++) if (d != now) putBack(car, d);
+    }
+
+    /** the driver 1.0.0's file is for, if the car's stored values can be read: the one there now, or another; UNKNOWN: nobody has a boost left */
+    static int whose(Car car, int now, int[] own) {
+        for (int i = 0; i < DRIVERS; i++) {
+            int d = (now + i) % DRIVERS;
+            int[] there = car.stored(d);
+            if (there == null) return now;
+            if (car.ours(there, own)) return d;
+        }
+        return UNKNOWN;
     }
 
     /** a driver who isn't there gets their own value back in what the car stored; the file goes once the car has it */

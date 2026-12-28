@@ -389,6 +389,22 @@ public final class DriverTest {
         check("1.0.0's volume-state too", c.volume == 17);
         check("1.0.0's files are gone", files());
 
+        // files from 1.0.0, left by a power cut on driver 1, and the first start of this version on driver 2
+        c = car(true, true);
+        c.set(8, 13);
+        c.setVolume(22, 23, 0);
+        file("tone-original", "10,10,10");
+        file("volume-state", "22 20 3 23\n");
+        c.driver = 2;
+        c.load();
+        r = new Run(c).seconds(20);
+        tone("1.0.0's files are driver 1's: their own tone", c.stored(1), 10, 10, 10);
+        check("1.0.0's files are driver 1's: their volume", c.db.get("v_1").equals("20"));
+        r.stop();
+        tone("1.0.0's files are driver 1's: driver 2's own tone", c.tone(), 8, 10, 10);
+        check("1.0.0's files are driver 1's: driver 2's own volume", c.volume == 12);
+        check("1.0.0's files are driver 1's: gone", files());
+
         // no room on the disk: a file can't be written, but still renamed and deleted
         c = car(true, true);
         c.set(8, 13);

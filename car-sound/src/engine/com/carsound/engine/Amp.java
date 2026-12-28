@@ -220,6 +220,12 @@ final class Amp {
             if (!file.renameTo(of(driver))) Engine.log("can't rename " + file);
         }
 
+        /** 1.0.0 set the tone from the centre and up */
+        public boolean ours(int[] v, int[] own) {
+            for (int x : v) if (x < CENTRE) return false;
+            return !java.util.Arrays.equals(v, own);
+        }
+
         String name(int type, int driver) throws Exception {
             Object au = Engine.audio();
             return own((String) Engine.call(au, "getUserSettingName", type, driver), Engine.call(au, "getUserSettingName", type, (driver + 1) % Owner.DRIVERS), "setting " + type);
@@ -278,14 +284,15 @@ final class Amp {
                 steps = new int[3];
                 liftSteps = new int[2];
             }
-            Owner.move(dsc, owner.driver);
+            Owner.move(dsc, owner.driver, true);
             Engine.dscOriginal = -1;
             Engine.dscApplied = "";
             loadVols();
             for (Integer k : new java.util.ArrayList<Integer>(vols.keySet())) {
                 if (k < 1000) {   // from before the driver was known, or from 1.0.0
-                    vols.put(volKey(k), vols.remove(k));
-                    if (volsBack.remove(k)) volsBack.add(volKey(k));
+                    int key = volsBack.contains(k) ? k + 1000 * (whoseVolume(k, vols.get(k)) + 1) : volKey(k);
+                    vols.put(key, vols.remove(k));
+                    if (volsBack.remove(k)) volsBack.add(key);
                 }
                 else if (was != Owner.UNKNOWN && k == volKey(k % 1000) && vols.get(k)[1] != 0) volsBack.add(k);
             }
@@ -435,6 +442,19 @@ final class Amp {
                 Engine.log("driver profile " + d + ": can't put back the volume the car stored (" + t + "): its steps come off when they're back");
             }
         }
+    }
+
+    /** the driver 1.0.0's volume is for: whose stored volume is the one it left, else the one there now */
+    static int whoseVolume(int stream, int[] st) {
+        try {
+            for (int i = 0; i < Owner.DRIVERS; i++) {
+                int d = (owner.driver + i) % Owner.DRIVERS;
+                if (Math.abs(storedVolume(group(stream), d, -1) - st[2]) <= 1) return d;
+            }
+        } catch (Throwable t) {
+            Engine.log("can't read the volumes the car stored (" + t + ")");
+        }
+        return owner.driver;
     }
 
     /** whether the car has stored the driver's own volume, or one set since */

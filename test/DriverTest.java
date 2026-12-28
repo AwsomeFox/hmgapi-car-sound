@@ -688,6 +688,16 @@ public final class DriverTest {
             check(what + "driver 1 back while parked: never above 20", r.loudest(20, 20) <= 0 && c.volume == 20);
         }
         c = car(true, true);
+        c.db.put("usb_1", "" + (c.usb = 34));   // as the other sources: the car's default, that nobody touched
+        r = new Run(c);
+        r.speedMB = 1400;
+        r.seconds(20);
+        c.switchTo(2);
+        r.seconds(1);
+        check("the other sources all at the volume with steps: only the source that had them is lowered",
+                c.db.get("v_1").equals("20") && c.db.get("other_1").equals("34") && c.db.get("usb_1").equals("34"));
+
+        c = car(true, true);
         r = new Run(c);
         r.speedMB = 1400;
         r.seconds(20);

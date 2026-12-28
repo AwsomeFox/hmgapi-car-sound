@@ -503,7 +503,8 @@ final class Amp {
         int group = group(stream), was = storedVolume(group, driver, -1), own = ownVolume(st, was);
         if (was < 0) return false;
         if (was == own) return true;
-        java.util.List<Integer> groups = alike(group);   // if they have one volume, they all have this one
+        // if they have one volume, they all have this one; if not, they may still all be at it, untouched since the car was new
+        java.util.List<Integer> groups = oneVolume == Boolean.FALSE ? new java.util.ArrayList<Integer>() : alike(group);
         for (int g : groups) {
             int v = storedVolume(g, driver, -1);
             if (v == was || v == own) continue;   // own: put back before a power cut in the middle of this
@@ -568,12 +569,15 @@ final class Amp {
                 int other = oneVolume == null ? witness(stream, st[0] + next) : -1;
                 sameDriver();
                 Engine.call(au, "setVolume", stream, st[0] + next, pi("vol_ui"));
-                if (other >= 0) oneVolume = (Integer) Engine.call(au, "getVolumeOfVolumeGroup", other) == st[0] + next;
                 volWrites++;
                 volSet = stream;
                 st[1] = next;
                 st[2] = st[0] + next;
                 saveVols();
+                if (other >= 0 && (Integer) Engine.call(au, "getVolume", stream, 0) == st[2]) {   // else it wasn't set: that shows nothing
+                    oneVolume = (Integer) Engine.call(au, "getVolumeOfVolumeGroup", other) == st[2];
+                    if (oneVolume) saveVols();
+                }
             }
             volSteps = st[1];
             if (!muted) lowerOthers(use ? wantMB : 0, false);

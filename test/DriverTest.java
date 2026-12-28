@@ -463,6 +463,38 @@ public final class DriverTest {
         r.seconds(20);
         check("the car starts driver 2 at a lower volume than was left: not lowered further", c.volume == 10);
 
+        // a power cut with speed steps on, and the car starts at another volume
+        c = car(true, true);
+        r = new Run(c);
+        r.speedMB = 800;
+        r.seconds(20);
+        check("driver 1's volume has 8 speed steps", c.volume == 28);
+        c.cap = 15;
+        c.load();
+        r = new Run(c).seconds(20);
+        check("the car limits its start volume to 15: that's the volume", c.volume == 15);
+        c = car(true, false);
+        r = new Run(c);
+        r.speedMB = 800;
+        r.seconds(20);
+        c.switchTo(2);
+        r.speedMB = 0;
+        r.seconds(20);
+        c.cap = 15;
+        c.switchTo(1);
+        r.seconds(20);
+        check("driver 1 is back, limited to 15: that's the volume", c.volume == 15);
+        c.setVolume(22, 14, 9);
+        new Run(c).seconds(20);
+        check("then 14 by the knob, and a power cut: 14", c.volume == 14);
+        c = car(true, true);
+        r = new Run(c);
+        r.speedMB = 800;
+        r.seconds(20);
+        c.volume = 27;   // the car hadn't saved the last step
+        new Run(c).seconds(30);
+        check("a power cut before the car saved the last step: driver 1's own volume", c.volume == 20);
+
         System.out.println(failed == 0 ? "drivers: all passed" : "drivers: " + failed + " FAILED");
         System.exit(failed == 0 ? 0 : 1);
     }

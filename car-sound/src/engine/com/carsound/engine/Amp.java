@@ -59,7 +59,7 @@ final class Amp {
     static String splitOf = "";
     /** the car's volume per stream type and driver (volKey): the owner's (base), the steps Car Sound adds for speed (off), what it last sent */
     static final java.util.Map<Integer, int[]> vols = new java.util.HashMap<Integer, int[]>();
-    /** of them, the ones with steps that the car has loaded again since (the driver is back) */
+    /** of them, the ones with steps that the car has loaded again since (the driver is back, or the engine started) */
     static final java.util.Set<Integer> volsBack = new java.util.HashSet<Integer>();
     static final File VOL_FILE = new File(Engine.DIR, "volume-state");
     static boolean volsLoaded;
@@ -274,7 +274,10 @@ final class Amp {
             Engine.dscApplied = "";
             loadVols();
             for (Integer k : new java.util.ArrayList<Integer>(vols.keySet())) {
-                if (k < 1000) vols.put(volKey(k), vols.remove(k));   // from before the driver was known, or from 1.0.0
+                if (k < 1000) {   // from before the driver was known, or from 1.0.0
+                    vols.put(volKey(k), vols.remove(k));
+                    if (volsBack.remove(k)) volsBack.add(volKey(k));
+                }
                 else if (was != Owner.UNKNOWN && k == volKey(k % 1000) && vols.get(k)[1] != 0) volsBack.add(k);
             }
             saveVols();
@@ -382,6 +385,16 @@ final class Amp {
         } catch (Exception e) {
             // none yet
         }
+        volsBack.addAll(vols.keySet());
+    }
+
+    /**
+     * The owner's volume when the car has now, for a source that Car Sound left with steps on (st):
+     * what's above theirs is those steps, some of them if the car limited its start volume or
+     * hadn't saved the last one; anything else is a volume set since, by the owner or the car.
+     */
+    static int ownVolume(int[] st, int now) {
+        return now > st[0] && now <= st[2] + 1 ? st[0] : now;
     }
 
     static void saveVols() {
@@ -407,9 +420,14 @@ final class Amp {
             int cur = (Integer) Engine.call(au, "getVolume", stream, 0);
             int[] st = vols.get(volKey(stream));
             boolean back = volsBack.remove(volKey(stream));
-            if (st == null || (back && cur != st[2])) {   // back, but not with the volume Car Sound left: the car's own choice
+            if (st == null) {
                 st = new int[] { cur, 0, cur };
                 vols.put(volKey(stream), st);
+            } else if (back && cur != st[2]) {   // back, but not with the volume Car Sound left
+                st[0] = ownVolume(st, cur);
+                st[1] = cur - st[0];
+                st[2] = cur;
+                saveVols();
             } else if (cur != st[2]) {   // the knob (or the car) moved it: the owner's volume is that, less the steps added
                 st[0] = Math.max(0, cur - st[1]);
                 st[2] = cur;

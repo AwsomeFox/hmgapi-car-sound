@@ -8,12 +8,17 @@
   one driver with too little bass and the other with Car Sound's boost. Now Car Sound waits about
   5 seconds after a driver change (and after its own start) for the car to load that driver's
   settings, keeps each driver's own tone, and puts the last driver's back in what the car saved
-  for them (or, if it can't, when they are back). The same goes for the car's speed compensation.
-  The volume's speed steps are kept per driver too, and come off when that driver is back.
+  for them (or, if it can't, when they are back). The same goes for the car's speed compensation
+  and the volume's speed steps.
+- One tone control changed in the Sound settings no longer changes your own value of the others,
+  and a change made in the last second before Car Sound stops is kept.
+- After a power cut, a volume the car or you set since is taken as it is: the speed steps from
+  before aren't taken off it.
 - If the car can't say which driver it has any more, Car Sound leaves its settings alone until it
   can. A car without driver profiles works as before.
 - Car Sound's record of your own settings is written whole and onto the disk before the first
-  boost, so a power cut can't leave it empty; 1.0.0's record is taken over for the current driver.
+  tone boost, so a power cut can't leave it empty; without room for it there is no tone boost.
+  1.0.0's record goes to the driver whose saved tone or volume has its boost, where that shows.
 - After a restart, a boost the car still has isn't written again.
 - A tone 1.0.0 already mixed up can't be told from your own: check Bass, Mid and Treble in the
   Sound settings once for each driver, with Car Sound off.

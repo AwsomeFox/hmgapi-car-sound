@@ -160,6 +160,21 @@ public final class DriverTest {
             return this;
         }
 
+        int[] bands() throws Exception { return (int[]) field(amp, "bandsNow").get(null); }
+
+        /** the loudness enhancer's gain for the speed volume, as Engine.apply has it */
+        double enhancer() throws Exception { return field(amp, "ampVolume").getBoolean(null) ? 0 : speedMB; }
+
+        /** the most the speed volume adds in the next n seconds (mB): the car's volume steps over the owner's volume, and the enhancer */
+        double loudest(int n, int own) throws Exception {
+            double most = 0;
+            for (int i = 0; i < n; i++) {
+                seconds(1);
+                most = Math.max(most, (car.volume - own) * 100 + enhancer());
+            }
+            return most;
+        }
+
         void off() throws Exception {
             set(cfg, "on", false);
             seconds(2);
@@ -402,6 +417,25 @@ public final class DriverTest {
         check("driver 2 has it off already: not written", c.dscWrites == 1);
         r.stop();
         check("driver 2 keeps it off", c.db.get("s47_2").equals("0"));
+
+        // what Android does while the car's settings aren't known to be the driver's yet: as in 1.0.0
+        c = car(true, true);
+        r = new Run(c);
+        r.speedMB = 500;
+        check("an engine start at speed: never louder than the speed curve", r.loudest(20, 20) <= 500);
+        r = new Run(c);
+        r.set(r.cfg, "bands", new int[] { 300, -300, 0, 0, 0 });
+        r.speedMB = 500;
+        r.seconds(1);
+        check("a restart at speed: the equalizer's cuts from the first second", r.bands()[1] < 0);
+        check("a restart at speed: never louder than the speed curve", r.loudest(20, 20) <= 500);
+        c = car(true, true);
+        r = new Run(c);
+        r.set(r.cfg, "lift", "android");
+        r.speedMB = 500;
+        r.seconds(1);
+        check("Android's equalizer alone: the owner's bands from the first second", r.bands()[0] == 300);
+        check("Android's equalizer alone: the speed volume is the loudness enhancer's", r.enhancer() == 500);
 
         // the volume steps
         c = car(true, true);

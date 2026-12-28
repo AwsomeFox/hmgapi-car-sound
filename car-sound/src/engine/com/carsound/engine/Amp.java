@@ -463,9 +463,13 @@ final class Amp {
      * @param speedB the speed curves' bass and treble now (mB, already smoothed)
      */
     static void tick(Config cfg, double speedV, double speedB, double speedT, boolean carPlay, boolean parked) {
-        if (!follow()) return;
+        boolean known = follow();   // if not, only what Android does is worked out: nothing is written to the car
         boolean amp = cfg.on && wanted(cfg);
-        int own = volume(speedV, amp);   // the owner's volume for the source playing, without the speed steps
+        int own = known ? volume(speedV, amp) : -1;   // the owner's volume for the source playing, without the speed steps
+        if (!known) {
+            ampVolume = amp;
+            volSteps = 0;   // in the volume read below
+        }
         volume = own >= 0 ? own : readVolume(carPlay);
 
         // the loudness lift, gliding 2 dB a second as the volume changes
@@ -476,7 +480,7 @@ final class Amp {
         double wantB = speedB + loudB, wantT = speedT + loudT;
 
         // the owner changed the tone in the car's Sound settings since Car Sound last set it: that's the new base
-        if (owner.changed(cur, steps, MAX)) Engine.log("car tone changed in the car (" + tone(cur) + "): the owner's tone is now " + tone(owner.base));
+        if (known && owner.changed(cur, steps, MAX)) Engine.log("car tone changed in the car (" + tone(cur) + "): the owner's tone is now " + tone(owner.base));
 
         int[] test = test(parked);
         testing = test != null;
@@ -507,6 +511,7 @@ final class Amp {
         restB = testing ? 0 : useAmp ? (rest ? wantB - want[0] * pi("bass_step_mB") : 0) : wantB;
         restT = testing ? 0 : useAmp ? (rest ? wantT - want[2] * pi("treble_step_mB") : 0) : wantT;
 
+        if (!known) return;
         try {
             boolean leave = !cfg.on || (!flat(cfg) && want[0] == 0 && want[1] == 0 && want[2] == 0);
             if (leave) {

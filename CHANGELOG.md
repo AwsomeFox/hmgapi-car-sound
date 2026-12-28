@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.1
+
+- **Your own tone is kept per driver profile.** The car saves Bass, Mid and Treble for the driver
+  profile in use, whoever sets them, so 1.0.0's boosts were saved too, and it took a driver change
+  for a change in the Sound settings: after a switch and back, turning Car Sound off could leave
+  one driver with too little bass and the other with Car Sound's boost. Now Car Sound waits about
+  5 seconds after a driver change (and after its own start) for the car to load that driver's
+  settings, keeps each driver's own tone, and puts the last driver's back in what the car saved
+  for them (or, if it can't, when they are back). The same goes for the car's speed compensation.
+  The volume's speed steps are kept per driver too, and come off when that driver is back.
+- If the car can't say which driver it has any more, Car Sound leaves its settings alone until it
+  can. A car without driver profiles works as before.
+- Car Sound's record of your own settings is written whole and onto the disk before the first
+  boost, so a power cut can't leave it empty; 1.0.0's record is taken over for the current driver.
+- After a restart, a boost the car still has isn't written again.
+- A tone 1.0.0 already mixed up can't be told from your own: check Bass, Mid and Treble in the
+  Sound settings once for each driver, with Car Sound off.
+- Tested off the car only, against a model of the car's audio service.
+
 ## 1.0.0
 
 From a first full drive with 0.5.0: the volume barely rose with speed, the equalizer and the bass

@@ -4,6 +4,8 @@ import android.media.audiofx.BassBoost;
 import android.media.audiofx.Equalizer;
 import android.media.audiofx.LoudnessEnhancer;
 import android.media.audiofx.Visualizer;
+import android.os.Binder;
+import android.os.Bundle;
 import android.os.IBinder;
 
 import com.carsound.Config;
@@ -53,7 +55,7 @@ public final class Engine {
     static final File DIR = new File(Config.STATUS).getParentFile();
     static final String[] PACKAGES = { "com.google.android.projection.sink", "com.daudio.app.dipo" };
     static final String AUDIO = "com.hkmc.media.IMicomAudioService";
-    /** the owner's Bose DSC from before Car Sound changed it (survives restarts) */
+    /** the owner's Bose DSC from before Car Sound changed it (survives restarts; per driver profile, Amp.dsc) */
     static final File DSC_FILE = new File(DIR, "dsc-original");
     /** the car's own speed compensation: Amp's profile (BOSE_DSCMODE 47 on Bose, SDVC 43 on others), 0 off */
     static int speedComp() {
@@ -181,14 +183,32 @@ public final class Engine {
             fx.clear();
             if (mix != null) mix.release();
             mix = null;
-            restoreDsc();
-            Amp.restoreVolume();
-            Amp.restore();
+            try {
+                giveBack();
+            } catch (Throwable t) {
+                log("giving the car's settings back: " + t);
+            }
             status("stopped");
             stop.delete();
             log("engine stopped: effects released, Bose DSC as it was");
         }
         System.exit(0);
+    }
+
+    /** the engine stops: the car's own settings back, once they are the driver's that they're for (a driver profile that just changed is waited for) */
+    static void giveBack() throws Exception {
+        boolean ready = Amp.follow();
+        for (int i = 0; i < com.carsound.Owner.SETTLE && !ready; i++) {
+            Thread.sleep(700);   // HMG-API kills a service 5 s after asking it to stop
+            ready = Amp.follow();
+        }
+        if (!ready) {
+            log("the car's settings aren't known to be driver profile " + Amp.owner.driver + "'s: put back at the next start");
+            return;
+        }
+        restoreDsc();
+        Amp.restoreVolume();
+        Amp.restore();
     }
 
     /** the last log lines, for the car report */
@@ -311,6 +331,39 @@ public final class Engine {
     static Object audio() throws Exception {
         if (audio == null) audio = proxy(AUDIO, null);
         return audio;
+    }
+
+    static Object drivers;
+
+    /** the driver profile the car has now (0 guest, 1 or 2), or -1: it has none, or can't say */
+    static int driver() {
+        try {
+            if (drivers == null) {
+                IBinder b = (IBinder) sm("checkService", "com.hkmc.userprofile");
+                if (b == null) return -1;
+                drivers = Class.forName("com.hkmc.userprofile.IUserProfileService$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
+            }
+            return (Integer) call(drivers, "getUserType");
+        } catch (Throwable t) {
+            drivers = null;
+            return -1;
+        }
+    }
+
+    /** one of Android's system settings, as the "settings" command reads it (value null; null: not set) and writes it */
+    static String system(String name, String value) throws Exception {
+        Object am = Class.forName("android.app.ActivityManagerNative").getMethod("getDefault").invoke(null);
+        IBinder token = new Binder();
+        Object holder = call(am, "getContentProviderExternal", "settings", 0, token);
+        try {
+            Bundle b = new Bundle();
+            b.putInt("_user", 0);
+            if (value != null) b.putString("value", value);
+            b = (Bundle) call(holder.getClass().getField("provider").get(holder), "call", null, value == null ? "GET_system" : "PUT_system", name, b);
+            return b == null ? null : (String) call(b, "getPairValue");   // hidden, as the command has it
+        } finally {
+            call(am, "removeContentProviderExternal", "settings", token);
+        }
     }
 
     // ---- phone projection's audio sessions: active tracks of those apps in Android's mixer
@@ -621,7 +674,7 @@ public final class Engine {
     }
 
     static void dsc() {
-        if (bose == null) return;   // not known yet: change nothing
+        if (bose == null || !Amp.ready) return;   // not known yet, or the driver profile just changed: change nothing
         String want = cfg.on && bose ? cfg.dsc : "leave";   // "leave" still puts back a change made before (DSC_FILE)
         if (want.equals(dscApplied)) return;
         try {
@@ -632,10 +685,12 @@ public final class Engine {
                 if (dscOriginal < 0) dscOriginal = savedDsc();
                 if (dscOriginal < 0) {   // the owner's own setting, kept in a file so a restart can't lose it
                     dscOriginal = (Integer) call(au, "getSoundSetting", speedComp());
-                    write(DSC_FILE, String.valueOf(dscOriginal));
+                    Amp.dsc.keep(Amp.owner.driver, new int[] { dscOriginal });
                 }
                 int on = Amp.profile != null ? Amp.profile.optInt("speed_comp_on", 1) : 1;
-                call(au, "setSound", speedComp(), "off".equals(want) ? 0 : dscOriginal > 0 ? dscOriginal : on);
+                int value = "off".equals(want) ? 0 : dscOriginal > 0 ? dscOriginal : on;
+                Amp.sameDriver();
+                if ((Integer) call(au, "getSoundSetting", speedComp()) != value) call(au, "setSound", speedComp(), value);
                 log("speed compensation (setting " + speedComp() + ") " + want + " (it was " + dscOriginal + ")");
             }
             dscApplied = want;
@@ -647,18 +702,18 @@ public final class Engine {
 
     /** the owner's Bose DSC from before Car Sound changed it (DSC_FILE), or -1 */
     static int savedDsc() {
-        try {
-            return Integer.parseInt(read(DSC_FILE).trim());
-        } catch (Exception e) {
-            return -1;
-        }
+        int[] v = Amp.dsc.kept(Amp.owner.driver);
+        return v == null ? -1 : v[0];
     }
 
     static void write(File f, String text) {
         try {
-            FileOutputStream o = new FileOutputStream(f);
+            File tmp = new File(f.getPath() + ".tmp");   // whole or not at all, and on the disk: the power can go at any time
+            FileOutputStream o = new FileOutputStream(tmp);
             o.write(text.getBytes("UTF-8"));
+            o.getFD().sync();
             o.close();
+            if (!tmp.renameTo(f)) log("can't replace " + f);
         } catch (Exception e) {
             log("can't write " + f + ": " + e);
         }
@@ -668,10 +723,11 @@ public final class Engine {
         if (dscOriginal < 0) dscOriginal = savedDsc();   // changed before a restart that skipped the clean stop
         if (dscOriginal < 0) return;
         try {
-            call(audio(), "setSound", speedComp(), dscOriginal);
+            Amp.sameDriver();
+            if ((Integer) call(audio(), "getSoundSetting", speedComp()) != dscOriginal) call(audio(), "setSound", speedComp(), dscOriginal);
             log("speed compensation (setting " + speedComp() + ") back to " + dscOriginal);
             dscOriginal = -1;
-            DSC_FILE.delete();
+            Amp.dsc.keep(Amp.owner.driver, null);
         } catch (Throwable t) {
             log("Bose DSC restore: " + t);
         }

@@ -1,0 +1,132 @@
+package com.carsound;
+
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * The owner's own tone, per driver profile. The car saves Bass, Mid and Treble (and its speed
+ * compensation and volumes) for the driver profile it has at the time, whoever sets them, and
+ * loads the other driver's about half a second after a switch. So:
+ *   - what the car has right after a switch is that driver's own, not a change made in the Sound
+ *     settings: nothing is read as one, or written, until the car has loaded it (SETTLE);
+ *   - the driver who left gets their own tone back in what the car stored for them (putBack), or,
+ *     if that can't be done, when they are back;
+ *   - each driver's own tone is kept in a file of its own, so a restart or a power cut can't lose it.
+ * A car without driver profiles, or one that can't say which it has, is UNKNOWN: one tone, as
+ * Car Sound 1.0.0 kept it.
+ */
+public final class Owner {
+    public static final int UNKNOWN = -1, DRIVERS = 3;   // 0 guest, 1 and 2 the drivers
+    /** once-a-second looks before a driver's tone is taken as loaded, and at most, while it's still the last driver's */
+    public static final int SETTLE = 5, SETTLE_MAX = 15;
+
+    /** one of the owner's settings: Car Sound's file per driver, and what the car has stored for one */
+    public interface Car {
+        int[] kept(int driver);
+        /** null: forget it */
+        void keep(int driver, int[] own);
+        /** for a driver the car doesn't have now; null when it can't be read */
+        int[] stored(int driver);
+        void store(int driver, int[] value);
+    }
+
+    public int driver = UNKNOWN;
+    /** the owner's tone while Car Sound changes it, and what Car Sound last sent */
+    public int[] base, sent;
+    private final Car car;
+    private final Map<Integer, int[][]> left = new HashMap<Integer, int[][]>();   // per driver who left: sent, base
+    private int[] last, before;   // the car's tone at the last look, and before the switch
+    private int wait;
+
+    public Owner(Car car) {
+        this.car = car;
+    }
+
+    /**
+     * Once a second, before anything is written.
+     * @param now the driver profile the car has, or UNKNOWN
+     * @param cur the car's tone, read before now was (null: can't be read)
+     * @return whether the car's settings are that driver's: false while a switch settles, or when the driver can't be read any more
+     */
+    public boolean follow(int now, int[] cur) {
+        if (now < 0 || now >= DRIVERS) return driver == UNKNOWN;
+        if (now != driver) {
+            boolean same = driver == UNKNOWN && base != null;   // at work already, and only now told who it is
+            if (driver != UNKNOWN && base != null && sent != null) left.put(driver, new int[][] { sent, base });
+            driver = now;
+            move(car, now);
+            if (!same) {
+                base = null;
+                sent = null;
+                before = last;
+                wait = SETTLE_MAX;
+            }
+        }
+        if (wait > 0) {
+            if (cur == null) return false;
+            wait--;
+            if (wait > SETTLE_MAX - SETTLE || (wait > 0 && Arrays.equals(cur, before))) return false;
+            wait = 0;
+            int[][] l = left.remove(driver);   // back again: with what Car Sound left, or with their own (put back, or changed since)
+            if (l != null) car.keep(driver, Arrays.equals(cur, l[0]) ? l[1] : null);
+        }
+        last = cur;
+        return true;
+    }
+
+    /** a setting's files after a switch: the one from before the driver was known (or from 1.0.0) is this driver's, the others' are put back */
+    public static void move(Car car, int now) {
+        int[] own = car.kept(UNKNOWN);
+        if (own != null) {
+            if (car.kept(now) == null) car.keep(now, own);
+            car.keep(UNKNOWN, null);
+        }
+        for (int d = 0; d < DRIVERS; d++) if (d != now) putBack(car, d);
+    }
+
+    /** a driver who isn't there gets their own value back in what the car stored; the file goes once the car has it */
+    static void putBack(Car car, int d) {
+        int[] own = car.kept(d);
+        if (own == null) return;
+        int[] there = car.stored(d);
+        if (there == null) return;
+        if (!Arrays.equals(there, own)) {
+            car.store(d, own);
+            if (!Arrays.equals(car.stored(d), own)) return;
+        }
+        car.keep(d, null);
+    }
+
+    /** the tone was changed in the car's Sound settings since Car Sound last set it: that's the new base, less the steps Car Sound adds now */
+    public boolean changed(int[] cur, int[] steps, int max) {
+        if (sent == null || cur == null || Arrays.equals(cur, sent)) return false;
+        base = new int[cur.length];
+        for (int i = 0; i < cur.length; i++) base[i] = Math.max(0, Math.min(max, cur[i] - steps[i]));
+        car.keep(driver, base);
+        sent = cur.clone();
+        return true;
+    }
+
+    /** the owner's tone: kept from before, or the one the car has now, kept before Car Sound changes it; null when neither can be read */
+    public int[] own(int[] cur) {
+        if (base == null) base = car.kept(driver);
+        if (base == null && cur != null) {
+            base = cur.clone();
+            car.keep(driver, base);
+        }
+        return base;
+    }
+
+    /** the owner's tone to put back, or null: Car Sound hasn't changed it */
+    public int[] back() {
+        return base != null ? base : car.kept(driver);
+    }
+
+    /** the car has the owner's tone again */
+    public void done() {
+        car.keep(driver, null);
+        base = null;
+        sent = null;
+    }
+}

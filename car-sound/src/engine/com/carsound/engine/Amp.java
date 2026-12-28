@@ -1,6 +1,7 @@
 package com.carsound.engine;
 
 import com.carsound.Config;
+import com.carsound.Owner;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -16,9 +17,9 @@ import java.util.Iterator;
  *   - "flat" (Config.tone): the owner's tone held at the centre while Car Sound is on;
  *   - lifts (Config.lift "amp"): the speed curves' bass and treble and the low-volume loudness
  *     lift as whole amplifier steps on top of the owner's tone, instead of Android's equalizer.
- * The owner's own tone is the base: kept in BASE_FILE so an unclean restart can't lose it,
- * followed when it's changed in the car's Sound settings, and put back when Car Sound stops
- * adding anything.
+ * The owner's own tone is the base (Owner): kept per driver profile in BASE_FILE so an unclean
+ * restart can't lose it, followed when it's changed in the car's Sound settings, and put back
+ * when Car Sound stops adding anything or the driver profile changes.
  *
  * Everything that differs between cars is in a profile, by amplifier type (getAmpType(): 0 the
  * head unit's own, 1 external Mobis, 2 external Harman, 3 external Bose): how many dB a step is,
@@ -39,8 +40,9 @@ final class Amp {
     static long profileAt = -1;
     static int profileType = -3;
     static int[] cur;          // the car's tone now
-    static int[] base;         // the owner's tone, while Car Sound changes it
-    static int[] sent;         // what Car Sound last sent
+    static final Owner owner = new Owner(new Kept(BASE_FILE, BASS, MIDDLE, TREBLE));   // the owner's tone, and what Car Sound last sent
+    static final Kept dsc = new Kept(Engine.DSC_FILE);
+    static boolean ready;      // the car's settings are the driver's that owner has: they may be written
     static int[] steps = new int[3];   // the steps Car Sound adds now: bass, mid, treble
     static int[] liftSteps = new int[2], liftWant = new int[2];   // of them, the speed and loudness lifts: bass, treble
     static long sentAt;
@@ -54,8 +56,10 @@ final class Amp {
     static int[] bandsNow = new int[5];
     static int[] presetSteps = new int[3];   // the equalizer's shape as amplifier steps: bass, mid, treble
     static String splitOf = "";
-    /** the car's volume per stream type: the owner's (base), the steps Car Sound adds for speed (off), what it last sent */
+    /** the car's volume per stream type and driver (volKey): the owner's (base), the steps Car Sound adds for speed (off), what it last sent */
     static final java.util.Map<Integer, int[]> vols = new java.util.HashMap<Integer, int[]>();
+    /** of them, the ones with steps that the car has loaded again since (the driver is back) */
+    static final java.util.Set<Integer> volsBack = new java.util.HashSet<Integer>();
     static final File VOL_FILE = new File(Engine.DIR, "volume-state");
     static boolean volsLoaded;
     static int stream = -1, volSteps, volWrites;
@@ -164,7 +168,113 @@ final class Amp {
         }
     }
 
+    // ---- the driver profiles
+
+    /** an owner's setting as Owner keeps it: a file per driver (file-<driver>), and the car's stored one, under the name its audio service gives it */
+    static final class Kept implements Owner.Car {
+        final File file;
+        final int[] tone;      // the setting types; none: the speed compensation's
+
+        Kept(File file, int... tone) {
+            this.file = file;
+            this.tone = tone;
+        }
+
+        int[] types() {
+            return tone.length > 0 ? tone : new int[] { Engine.speedComp() };
+        }
+
+        File of(int driver) {
+            return driver == Owner.UNKNOWN ? file : new File(file.getPath() + "-" + driver);
+        }
+
+        public int[] kept(int driver) {
+            try {
+                String[] p = Engine.read(of(driver)).trim().split(",");
+                int[] v = new int[types().length];
+                for (int i = 0; i < v.length; i++) v[i] = Integer.parseInt(p[i]);
+                return v;
+            } catch (Exception e) {
+                return null;
+            }
+        }
+
+        public void keep(int driver, int[] own) {
+            if (own == null) {
+                of(driver).delete();
+                return;
+            }
+            StringBuilder b = new StringBuilder();
+            for (int v : own) b.append(b.length() == 0 ? "" : ",").append(v);
+            Engine.write(of(driver), b.toString());
+        }
+
+        String name(int type, int driver) throws Exception {
+            String n = (String) Engine.call(Engine.audio(), "getUserSettingName", type, driver);
+            if (n == null || n.length() == 0 || n.equals(Engine.call(Engine.audio(), "getUserSettingName", type, owner.driver))) throw new IllegalStateException("no setting " + type + " of its own");
+            return n;
+        }
+
+        public int[] stored(int driver) {
+            try {
+                int[] v = new int[types().length];
+                for (int i = 0; i < v.length; i++) {
+                    String s = Engine.system(name(types()[i], driver), null);
+                    v[i] = s == null ? -1 : Integer.parseInt(s);   // never set
+                }
+                return v;
+            } catch (Throwable t) {
+                Engine.log("driver profile " + driver + ": can't read what the car stored (" + t + "): put back when it's the car's again");
+                return null;
+            }
+        }
+
+        public void store(int driver, int[] v) {
+            try {
+                for (int i = 0; i < v.length; i++) Engine.system(name(types()[i], driver), String.valueOf(v[i]));
+                Engine.log("driver profile " + driver + ": " + (tone.length > 0 ? "car tone " + tone(v) : "speed compensation " + v[0]) + " put back in what the car stored");
+            } catch (Throwable t) {
+                Engine.log("driver profile " + driver + ": can't put back what the car stored (" + t + ")");
+            }
+        }
+    }
+
+    /** which driver's settings the car has now (and its tone, in cur). False: write nothing, they're being loaded */
+    static boolean follow() {
+        loadProfile();
+        cur = readTone();   // before the driver: a tone loaded after the driver was read would pass for theirs
+        int was = owner.driver;
+        boolean wasReady = ready;
+        ready = owner.follow(ampType < 0 ? Owner.UNKNOWN : Engine.driver(), cur);
+        if (owner.driver != was) {
+            Engine.log("driver profile " + owner.driver + (was == Owner.UNKNOWN ? "" : " (it was " + was + "): Car Sound waits for its settings"));
+            if (owner.base == null) {
+                steps = new int[3];
+                liftSteps = new int[2];
+            }
+            Owner.move(dsc, owner.driver);
+            Engine.dscOriginal = -1;
+            Engine.dscApplied = "";
+            loadVols();
+            for (Integer k : new java.util.ArrayList<Integer>(vols.keySet())) {
+                if (k < 1000) vols.put(volKey(k), vols.remove(k));   // from before the driver was known, or from 1.0.0
+                else if (was != Owner.UNKNOWN && k == volKey(k % 1000) && vols.get(k)[1] != 0) volsBack.add(k);
+            }
+            saveVols();
+        } else if (wasReady && !ready) {
+            Engine.log("driver profile: can't be read now: the car's settings are left as they are until it can");
+        }
+        return ready;
+    }
+
+    /** just before a write: the car saves it for the driver it has at that moment */
+    static void sameDriver() {
+        if (owner.driver != Owner.UNKNOWN && Engine.driver() != owner.driver) throw new IllegalStateException("the driver profile just changed");
+    }
+
     static void send(int[] v, String reason) throws Exception {
+        sameDriver();
+        int[] sent = owner.sent;
         Object au = Engine.audio();
         if ("sound".equals(profile.optString("method"))) {
             int off = pi("type_offset");
@@ -174,7 +284,7 @@ final class Amp {
             Engine.call(au, "setBassMidTreb", v[0], v[1], v[2]);
         }
         writes++;
-        sent = v.clone();
+        owner.sent = v.clone();
         cur = v.clone();
         sentAt = System.currentTimeMillis();
         Engine.log("car tone " + tone(v) + " (" + reason + ")");
@@ -239,6 +349,11 @@ final class Amp {
 
     // ---- the speed volume as the car's own volume steps
 
+    /** a stream's key in vols: the stream type alone (as 1.0.0 had it) while the driver isn't known */
+    static int volKey(int stream) {
+        return stream + 1000 * (owner.driver + 1);
+    }
+
     static void loadVols() {
         if (volsLoaded) return;
         volsLoaded = true;
@@ -273,10 +388,11 @@ final class Amp {
             Object au = Engine.audio();
             stream = (Integer) Engine.call(au, "getCurStreamType");
             int cur = (Integer) Engine.call(au, "getVolume", stream, 0);
-            int[] st = vols.get(stream);
-            if (st == null) {
+            int[] st = vols.get(volKey(stream));
+            boolean back = volsBack.remove(volKey(stream));
+            if (st == null || (back && cur != st[2])) {   // back, but not with the volume Car Sound left: the car's own choice
                 st = new int[] { cur, 0, cur };
-                vols.put(stream, st);
+                vols.put(volKey(stream), st);
             } else if (cur != st[2]) {   // the knob (or the car) moved it: the owner's volume is that, less the steps added
                 st[0] = Math.max(0, cur - st[1]);
                 st[2] = cur;
@@ -287,6 +403,7 @@ final class Amp {
             ampVolume = use;
             if (want != st[1] && !muted) {
                 int next = st[1] + (want > st[1] ? 1 : -1);
+                sameDriver();
                 Engine.call(au, "setVolume", stream, st[0] + next, pi("vol_ui"));
                 volWrites++;
                 st[1] = next;
@@ -329,8 +446,7 @@ final class Amp {
      * @param speedB the speed curves' bass and treble now (mB, already smoothed)
      */
     static void tick(Config cfg, double speedV, double speedB, double speedT, boolean carPlay, boolean parked) {
-        loadProfile();
-        cur = readTone();
+        if (!follow()) return;
         boolean amp = cfg.on && wanted(cfg);
         int own = volume(speedV, amp);   // the owner's volume for the source playing, without the speed steps
         volume = own >= 0 ? own : readVolume(carPlay);
@@ -343,13 +459,7 @@ final class Amp {
         double wantB = speedB + loudB, wantT = speedT + loudT;
 
         // the owner changed the tone in the car's Sound settings since Car Sound last set it: that's the new base
-        if (sent != null && cur != null && !java.util.Arrays.equals(cur, sent)) {
-            base = new int[3];
-            for (int i = 0; i < 3; i++) base[i] = clamp(cur[i] - steps[i]);   // less the lift Car Sound adds now
-            Engine.write(BASE_FILE, base[0] + "," + base[1] + "," + base[2]);
-            Engine.log("car tone changed in the car (" + tone(cur) + "): the owner's tone is now " + tone(base));
-            sent = cur.clone();
-        }
+        if (owner.changed(cur, steps, MAX)) Engine.log("car tone changed in the car (" + tone(cur) + "): the owner's tone is now " + tone(owner.base));
 
         int[] test = test(parked);
         testing = test != null;
@@ -388,14 +498,12 @@ final class Amp {
                 liftSteps = new int[2];
                 return;
             }
-            if (base == null) base = savedBase();
-            if (base == null) {   // the owner's own tone, kept in a file so a restart can't lose it
-                if (cur == null) throw new IllegalStateException("can't read the car's tone");
-                base = cur.clone();
-                Engine.write(BASE_FILE, base[0] + "," + base[1] + "," + base[2]);
-            }
+            int[] base = owner.own(cur);   // the owner's own tone, kept in a file so a restart can't lose it
+            if (base == null) throw new IllegalStateException("can't read the car's tone");
             int[] from = flat(cfg) ? new int[] { CENTRE, CENTRE, CENTRE } : base;
             int[] target = { clamp(from[0] + want[0]), clamp(from[1] + want[1]), clamp(from[2] + want[2]) };
+            if (owner.sent == null && java.util.Arrays.equals(target, cur)) owner.sent = target;   // the car has it already
+            int[] sent = owner.sent;
             if (sent != null && java.util.Arrays.equals(target, sent)) {
                 steps = want;
                 liftSteps = liftWant;
@@ -441,22 +549,14 @@ final class Amp {
         }
     }
 
-    static int[] savedBase() {
-        try {
-            String[] p = Engine.read(BASE_FILE).trim().split(",");
-            return new int[] { Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]) };
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
     /** the speed steps of the car's volume given back at once (the engine stops) */
     static void restoreVolume() {
         try {
-            int[] st = vols.get(stream);
+            int[] st = vols.get(volKey(stream));
             if (st == null || st[1] == 0) return;
             Object au = Engine.audio();
             int cur = (Integer) Engine.call(au, "getVolume", stream, 0);
+            sameDriver();
             if (cur == st[2]) Engine.call(au, "setVolume", stream, st[0], pi("vol_ui"));
             Engine.log("car volume back to " + st[0] + " (it had " + st[1] + " speed steps)");
             st[1] = 0;
@@ -469,18 +569,16 @@ final class Amp {
 
     /** back to the owner's tone, unless it was changed in the car's Sound settings since */
     static void restore() {
-        int[] was = base != null ? base : savedBase();
+        int[] was = owner.back();
         if (was == null) return;
         try {
-            int[] now = readTone();
+            int[] now = readTone(), sent = owner.sent;
             if (now != null && sent != null && !java.util.Arrays.equals(now, sent)) {
                 Engine.log("car tone changed in the car since (" + tone(now) + "): left as it is");
             } else if (now == null || !java.util.Arrays.equals(now, was)) {
                 send(was, "back to the owner's tone");
             }
-            BASE_FILE.delete();
-            base = null;
-            sent = null;
+            owner.done();
         } catch (Throwable t) {
             Engine.log("car tone restore: " + t);
         }
@@ -489,6 +587,7 @@ final class Amp {
     static void status(JSONObject s) throws Exception {
         if (cur != null) s.put("car_tone", new JSONArray().put(cur[0] - CENTRE).put(cur[1] - CENTRE).put(cur[2] - CENTRE));
         s.put("amp_type", ampType);
+        s.put("driver", owner.driver);
         if (profile != null) {
             s.put("amp_name", profile.optString("name"));
             s.put("amp_verified", profile.optBoolean("verified"));

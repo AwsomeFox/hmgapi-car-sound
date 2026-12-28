@@ -14,6 +14,8 @@
   and a change made in the last second before Car Sound stops is kept.
 - After a power cut, a volume the car or you set since is taken as it is: the speed steps from
   before aren't taken off it.
+- On a car with one volume for all its media sources, another source at speed no longer gets the
+  speed steps a second time (each new source made the car louder, and it stayed louder).
 - If the car can't say which driver it has any more, Car Sound leaves its settings alone until it
   can. A car without driver profiles works as before.
 - Car Sound's record of your own settings is written whole and onto the disk before the first

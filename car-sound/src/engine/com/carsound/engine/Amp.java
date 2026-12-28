@@ -63,6 +63,7 @@ final class Amp {
     static final java.util.Set<Integer> volsBack = new java.util.HashSet<Integer>();
     static final File VOL_FILE = new File(Engine.DIR, "volume-state");
     static boolean volsLoaded;
+    static Boolean oneVolume;  // the car has one volume for all its media sources (newer software); null until a step has shown it
     static int stream = -1, volSteps, volWrites;
     static boolean ampVolume;  // the speed volume is made with the car's volume now (so the loudness enhancer isn't)
 
@@ -397,6 +398,7 @@ final class Amp {
         try {
             for (String l : Engine.read(VOL_FILE).split("\n")) {
                 String[] w = l.trim().split("\\s+");
+                if (l.equals("one")) oneVolume = true;
                 if (w.length == 4) vols.put(Integer.parseInt(w[0]), new int[] { Integer.parseInt(w[1]), Integer.parseInt(w[2]), Integer.parseInt(w[3]) });
             }
         } catch (Exception e) {
@@ -431,6 +433,44 @@ final class Amp {
         return (Integer) Engine.call(Engine.call(Engine.audio(), "getStreamTypeParameter", stream), "getVolumeGroup");
     }
 
+    /** the groups of the same kind as this one: newer software has one volume for all its media sources, and stores it for each of them */
+    static java.util.List<Integer> alike(int group) throws Exception {
+        java.util.List<Integer> groups = new java.util.ArrayList<Integer>();
+        java.util.Map<?, ?> kinds = (java.util.Map<?, ?>) Class.forName("com.hkmc.media.MicomAudioManagerConstant").getField("VolumeGroupTable").get(null);
+        for (Object g : kinds.keySet()) if (!g.equals(group) && kinds.get(g).equals(kinds.get(group))) groups.add((Integer) g);
+        return groups;
+    }
+
+    /** a group whose volume Car Sound's next one would change too if they were one, or -1 */
+    static int witness(int stream, int next) {
+        try {
+            for (int g : alike(group(stream))) if ((Integer) Engine.call(Engine.audio(), "getVolumeOfVolumeGroup", g) != next) return g;
+        } catch (Throwable t) {
+            // software without these groups: each source has its own volume
+        }
+        return -1;
+    }
+
+    /** another source plays now, with the same volume as the last: the steps in it are the same ones, not the owner's volume there */
+    static void sameVolume(int cur) throws Exception {
+        if (oneVolume != Boolean.TRUE) return;
+        int key = volKey(stream);
+        for (Integer k : new java.util.ArrayList<Integer>(vols.keySet())) {
+            int[] left = vols.get(k), st = vols.get(key);
+            if (k == key || k != volKey(k % 1000) || left[1] == 0 || (Integer) Engine.call(Engine.audio(), "getVolume", k % 1000, 0) != cur) continue;
+            int group = group(stream), other = group(k % 1000);
+            if (group != other && !alike(group).contains(other)) continue;
+            vols.remove(k);
+            boolean back = volsBack.remove(k);
+            if (st == null || st[1] == 0 || left[2] == cur) {
+                vols.put(key, left);
+                if (back) volsBack.add(key);
+                else volsBack.remove(key);
+            }
+            saveVols();
+        }
+    }
+
     /** the drivers who aren't there get their own volume back in what the car stored for them, as Owner does with the tone */
     static void putBackVolumes() {
         for (Integer k : new java.util.ArrayList<Integer>(vols.keySet())) {
@@ -462,10 +502,7 @@ final class Amp {
         int group = group(stream), was = storedVolume(group, driver, -1), own = ownVolume(st, was);
         if (was < 0) return false;
         if (was == own) return true;
-        // newer software has one volume for all its media sources, and stores it for each of them: then they all have this one
-        java.util.List<Integer> groups = new java.util.ArrayList<Integer>();
-        java.util.Map<?, ?> kinds = (java.util.Map<?, ?>) Class.forName("com.hkmc.media.MicomAudioManagerConstant").getField("VolumeGroupTable").get(null);
-        for (Object g : kinds.keySet()) if (!g.equals(group) && kinds.get(g).equals(kinds.get(group))) groups.add((Integer) g);
+        java.util.List<Integer> groups = alike(group);   // if they have one volume, they all have this one
         for (int g : groups) {
             int v = storedVolume(g, driver, -1);
             if (v == was || v == own) continue;   // own: put back before a power cut in the middle of this
@@ -487,6 +524,7 @@ final class Amp {
         for (java.util.Map.Entry<Integer, int[]> e : vols.entrySet()) {
             if (e.getValue()[1] != 0) b.append(e.getKey()).append(' ').append(e.getValue()[0]).append(' ').append(e.getValue()[1]).append(' ').append(e.getValue()[2]).append('\n');
         }
+        if (b.length() != 0 && oneVolume == Boolean.TRUE) b.append("one\n");
         if (b.length() == 0) VOL_FILE.delete();
         else Engine.write(VOL_FILE, b.toString());
     }
@@ -503,6 +541,7 @@ final class Amp {
             Object au = Engine.audio();
             stream = (Integer) Engine.call(au, "getCurStreamType");
             int cur = (Integer) Engine.call(au, "getVolume", stream, 0);
+            sameVolume(cur);
             int[] st = vols.get(volKey(stream));
             boolean back = volsBack.remove(volKey(stream));
             if (st == null) {
@@ -524,8 +563,10 @@ final class Amp {
             ampVolume = use;
             if (want != st[1] && !muted) {
                 int next = st[1] + (want > st[1] ? 1 : -1);
+                int other = oneVolume == null ? witness(stream, st[0] + next) : -1;
                 sameDriver();
                 Engine.call(au, "setVolume", stream, st[0] + next, pi("vol_ui"));
+                if (other >= 0) oneVolume = (Integer) Engine.call(au, "getVolumeOfVolumeGroup", other) == st[0] + next;
                 volWrites++;
                 st[1] = next;
                 st[2] = st[0] + next;

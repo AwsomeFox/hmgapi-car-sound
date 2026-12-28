@@ -171,6 +171,12 @@ final class Amp {
 
     // ---- the driver profiles
 
+    /** the name a driver's setting is stored under, if it isn't another driver's too */
+    static String own(String name, Object other, String what) {
+        if (name == null || name.length() == 0 || name.equals(other)) throw new IllegalStateException("no " + what + " of its own");
+        return name;
+    }
+
     /** an owner's setting as Owner keeps it: a file per driver (file-<driver>), and the car's stored one, under the name its audio service gives it */
     static final class Kept implements Owner.Car {
         final File file;
@@ -211,9 +217,8 @@ final class Amp {
         }
 
         String name(int type, int driver) throws Exception {
-            String n = (String) Engine.call(Engine.audio(), "getUserSettingName", type, driver);
-            if (n == null || n.length() == 0 || n.equals(Engine.call(Engine.audio(), "getUserSettingName", type, owner.driver))) throw new IllegalStateException("no setting " + type + " of its own");
-            return n;
+            Object au = Engine.audio();
+            return own((String) Engine.call(au, "getUserSettingName", type, driver), Engine.call(au, "getUserSettingName", type, (driver + 1) % Owner.DRIVERS), "setting " + type);
         }
 
         public int[] stored(int driver) {
@@ -280,6 +285,7 @@ final class Amp {
                 }
                 else if (was != Owner.UNKNOWN && k == volKey(k % 1000) && vols.get(k)[1] != 0) volsBack.add(k);
             }
+            putBackVolumes();
             saveVols();
         } else if (wasReady && !ready) {
             Engine.log("driver profile: can't be read now: the car's settings are left as they are until it can");
@@ -395,6 +401,61 @@ final class Amp {
      */
     static int ownVolume(int[] st, int now) {
         return now > st[0] && now <= st[2] + 1 ? st[0] : now;
+    }
+
+    /** a volume group's name in the car's settings for a driver; slot: a paired phone's volume of it, or -1 */
+    static String volName(int group, int driver, int slot) throws Exception {
+        Object au = Engine.audio();
+        return own((String) Engine.call(au, "getUserVolumeGroupName", group, driver, slot), Engine.call(au, "getUserVolumeGroupName", group, (driver + 1) % Owner.DRIVERS, slot), "volume " + group);
+    }
+
+    /** what the car stored, or -1: never set */
+    static int storedVolume(int group, int driver, int slot) throws Exception {
+        String s = Engine.system(volName(group, driver, slot), null);
+        return s == null ? -1 : Integer.parseInt(s);
+    }
+
+    /** the volume group a stream plays with */
+    static int group(int stream) throws Exception {
+        return (Integer) Engine.call(Engine.call(Engine.audio(), "getStreamTypeParameter", stream), "getVolumeGroup");
+    }
+
+    /** the drivers who aren't there get their own volume back in what the car stored for them, as Owner does with the tone */
+    static void putBackVolumes() {
+        for (Integer k : new java.util.ArrayList<Integer>(vols.keySet())) {
+            int d = k / 1000 - 1;
+            if (k < 1000 || d == owner.driver) continue;
+            try {
+                if (vols.get(k)[1] == 0 || putBackVolume(k % 1000, d, vols.get(k))) vols.remove(k);
+            } catch (Throwable t) {
+                Engine.log("driver profile " + d + ": can't put back the volume the car stored (" + t + "): its steps come off when they're back");
+            }
+        }
+    }
+
+    /** whether the car has stored the driver's own volume, or one set since */
+    static boolean putBackVolume(int stream, int driver, int[] st) throws Exception {
+        int group = group(stream), was = storedVolume(group, driver, -1), own = ownVolume(st, was);
+        if (was < 0) return false;
+        if (was == own) return true;
+        // newer software has one volume for all its media sources, and stores it for each of them: then they all have this one
+        java.util.List<Integer> groups = new java.util.ArrayList<Integer>();
+        java.util.Map<?, ?> kinds = (java.util.Map<?, ?>) Class.forName("com.hkmc.media.MicomAudioManagerConstant").getField("VolumeGroupTable").get(null);
+        for (Object g : kinds.keySet()) if (!g.equals(group) && kinds.get(g).equals(kinds.get(group))) groups.add((Integer) g);
+        for (int g : groups) {
+            int v = storedVolume(g, driver, -1);
+            if (v == was || v == own) continue;   // own: put back before a power cut in the middle of this
+            groups.clear();
+            break;
+        }
+        groups.add(group);   // last: until it's done, the rest is tried again
+        for (int g : groups) {
+            int slots = (Integer) Engine.call(Engine.audio(), "getVolumeSlotLengthOfVolumeGroup", g);
+            for (int i = 0; i < slots; i++) if (storedVolume(g, driver, i) == was) Engine.system(volName(g, driver, i), String.valueOf(own));
+            Engine.system(volName(g, driver, -1), String.valueOf(own));
+        }
+        Engine.log("driver profile " + driver + ": volume " + own + " put back in what the car stored (it had " + (was - own) + " speed steps)");
+        return storedVolume(group, driver, -1) == own;
     }
 
     static void saveVols() {

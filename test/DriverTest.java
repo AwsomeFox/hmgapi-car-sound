@@ -37,6 +37,7 @@ public final class DriverTest {
         final Map<String, String> db = new HashMap<String, String>();
         final int[] now = new int[70];
         int volume, driver = 1, loaded = 1, lag = 1, due = -1, toneWrites, dscWrites, cap = 99, ampType = 3;
+        boolean together;        // one volume for its sources (groups 3, 4 and 34), saved for each
         int switchDuring = -1;   // the driver changes, and is loaded, in the middle of the engine's tick
 
         Car() {
@@ -52,6 +53,10 @@ public final class DriverTest {
             db.put("s10_" + d, "" + t);
             db.put("s47_" + d, "1");
             db.put("v_" + d, d == 2 ? "12" : "20");
+            db.put("other_" + d, d == 1 ? "34" : "7");   // other sources' volumes (groups 4 and 34)
+            db.put("usb_" + d, "7");
+            db.put("v_SLOT0_" + d, db.get("v_" + d));    // the volume per paired phone: this one's, and another's
+            db.put("v_SLOT1_" + d, "9");
         }
 
         int[] stored(int d) {
@@ -90,7 +95,18 @@ public final class DriverTest {
         public String getUserSettingName(int type, int d) { return "s" + type + "_" + d; }
         public int getCurStreamType() { return 22; }
         public int getVolume(int stream, int flags) { return volume; }
-        public void setVolume(int stream, int v, int ui) { volume = v; db.put("v_" + loaded, "" + v); }
+        public String getUserVolumeGroupName(int g, int d, int slot) { return (g == 3 ? "v" : g == 4 ? "other" : g == 34 ? "usb" : "navi") + (slot < 0 ? "" : "_SLOT" + slot) + "_" + d; }
+        public int getVolumeSlotLengthOfVolumeGroup(int g) { return g == 3 ? 2 : 0; }
+        public Stream getStreamTypeParameter(int stream) { return new Stream(); }
+
+        public void setVolume(int stream, int v, int ui) {
+            volume = v;
+            db.put("v_" + loaded, "" + v);
+            db.put("v_SLOT0_" + loaded, "" + v);
+            if (together) db.put("other_" + loaded, "" + v);
+            if (together) db.put("usb_" + loaded, "" + v);
+        }
+
         public int getVolumeOfVolumeGroup(int g) { return volume; }
 
         public boolean getUserMuteState() {
@@ -101,6 +117,10 @@ public final class DriverTest {
             }
             return false;
         }
+    }
+
+    public static final class Stream {
+        public int getVolumeGroup() { return 3; }
     }
 
     /** one run of the engine: +3 bass steps, whatever the owner's tone */
@@ -494,6 +514,54 @@ public final class DriverTest {
         c.volume = 27;   // the car hadn't saved the last step
         new Run(c).seconds(30);
         check("a power cut before the car saved the last step: driver 1's own volume", c.volume == 20);
+
+        // the steps are put back in what the car stored for the driver who left
+        for (int groups = 0; groups < 2; groups++) {
+            String what = groups == 0 ? "" : "a car that saves its sources' volumes together: ";
+            c = car(true, true);
+            c.together = groups == 1;
+            r = new Run(c);
+            r.speedMB = 1400;
+            r.seconds(20);
+            check(what + "driver 1's volume has 14 speed steps", c.volume == 34 && c.db.get("v_1").equals("34"));
+            c.switchTo(2);
+            r.speedMB = 0;
+            r.seconds(1);
+            check(what + "a switch: driver 1's own volume is back in the car's settings", c.db.get("v_1").equals("20"));
+            check(what + "a switch: the other sources' volumes", c.db.get("other_1").equals(groups == 0 ? "34" : "20") && c.db.get("usb_1").equals(groups == 0 ? "7" : "20"));
+            check(what + "a switch: a phone's volume", c.db.get("v_SLOT0_1").equals("20") && c.db.get("v_SLOT1_1").equals("9"));
+            r.seconds(10);
+            c.switchTo(1);
+            c.second();
+            c.second();
+            check(what + "driver 1 back while parked: at 20 at once", c.volume == 20);
+            check(what + "driver 1 back while parked: never above 20", r.loudest(20, 20) <= 0 && c.volume == 20);
+        }
+        c = car(true, true);
+        r = new Run(c);
+        r.speedMB = 1400;
+        r.seconds(20);
+        c.switchTo(2);
+        r.seconds(2).stop();
+        check("stopped on driver 2: driver 1's own volume", c.db.get("v_1").equals("20"));
+        check("stopped on driver 2: nothing left to put back", files());
+        c = car(true, true);
+        r = new Run(c);
+        r.speedMB = 1400;
+        r.seconds(20);
+        c.driver = 2;
+        c.load();
+        new Run(c).seconds(10);
+        check("a power cut, then driver 2: driver 1's own volume", c.db.get("v_1").equals("20"));
+        c = car(true, true);
+        r = new Run(c);
+        r.speedMB = 1400;
+        r.seconds(20);
+        c.db.put("v_1", "11");   // set while Car Sound was away
+        c.driver = 2;
+        c.load();
+        new Run(c).seconds(10);
+        check("a power cut, then driver 2: a volume driver 1 set since is left", c.db.get("v_1").equals("11"));
 
         System.out.println(failed == 0 ? "drivers: all passed" : "drivers: " + failed + " FAILED");
         System.exit(failed == 0 ? 0 : 1);

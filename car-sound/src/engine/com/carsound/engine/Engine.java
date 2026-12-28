@@ -210,6 +210,7 @@ public final class Engine {
         Amp.restoreVolume();
         Amp.changed();
         Amp.restore();
+        Amp.lowerOthers(0, true);   // last: it waits between two
     }
 
     /** the last log lines, for the car report */

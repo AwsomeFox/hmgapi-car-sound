@@ -65,6 +65,7 @@ final class Amp {
     static boolean volsLoaded;
     static Boolean oneVolume;  // the car has one volume for all its media sources (newer software); null until a step has shown it
     static int stream = -1, volSteps, volWrites;
+    static int volSet = -1;    // the source whose volume was set this second: newer software saves a volume half a second later, and only the last one set
     static boolean ampVolume;  // the speed volume is made with the car's volume now (so the loudness enhancer isn't)
 
     // ---- the profile
@@ -537,6 +538,7 @@ final class Amp {
      */
     static int volume(double wantMB, boolean use) {
         loadVols();
+        volSet = -1;
         try {
             Object au = Engine.audio();
             stream = (Integer) Engine.call(au, "getCurStreamType");
@@ -568,15 +570,41 @@ final class Amp {
                 Engine.call(au, "setVolume", stream, st[0] + next, pi("vol_ui"));
                 if (other >= 0) oneVolume = (Integer) Engine.call(au, "getVolumeOfVolumeGroup", other) == st[0] + next;
                 volWrites++;
+                volSet = stream;
                 st[1] = next;
                 st[2] = st[0] + next;
                 saveVols();
             }
             volSteps = st[1];
+            if (!muted) lowerOthers(use ? wantMB : 0, false);
             return st[0];
         } catch (Throwable t) {
             Engine.audio = null;
             return -1;
+        }
+    }
+
+    /** the driver's sources that don't play now, and still have more speed steps than the speed gives: they aren't heard, so at once, but where the car may save them late (volSet), one source a second */
+    static void lowerOthers(double wantMB, boolean stopping) {
+        for (Integer k : new java.util.ArrayList<Integer>(vols.keySet())) {
+            int[] st = vols.get(k);
+            int source = k % 1000, n = stepsFor(wantMB, pi("vol_step_mB"), st[1], st[1]);
+            if (source == stream || k != volKey(source) || n >= st[1]) continue;
+            boolean wait = volSet >= 0 && oneVolume != Boolean.FALSE;
+            if (wait && !stopping) return;
+            try {
+                if ((Integer) Engine.call(Engine.audio(), "getVolume", source, 0) != st[2]) continue;   // set since: looked at when it plays
+                if (wait) Thread.sleep(600);
+                sameDriver();
+                Engine.call(Engine.audio(), "setVolume", source, st[0] + n, pi("vol_ui"));
+                volWrites++;
+                volSet = source;
+                st[1] = n;
+                st[2] = st[0] + n;
+                saveVols();
+            } catch (Throwable t) {
+                Engine.log("car volume of source " + source + ": " + t);
+            }
         }
     }
 
@@ -720,19 +748,23 @@ final class Amp {
         }
     }
 
-    /** the speed steps of the car's volume given back at once (the engine stops) */
+    /** the speed steps of the playing source's volume given back at once (the engine stops; then lowerOthers) */
     static void restoreVolume() {
         try {
             int[] st = vols.get(volKey(stream));
-            if (st == null || st[1] == 0) return;
-            Object au = Engine.audio();
-            int cur = (Integer) Engine.call(au, "getVolume", stream, 0);
-            sameDriver();
-            if (cur == st[2]) Engine.call(au, "setVolume", stream, st[0], pi("vol_ui"));
-            Engine.log("car volume back to " + st[0] + " (it had " + st[1] + " speed steps)");
-            st[1] = 0;
-            st[2] = st[0];
-            saveVols();
+            if (st != null && st[1] != 0) {
+                Object au = Engine.audio();
+                int cur = (Integer) Engine.call(au, "getVolume", stream, 0);
+                if (cur != st[2]) st[0] = volsBack.contains(volKey(stream)) ? ownVolume(st, cur) : Math.max(0, cur - st[1]);   // the knob, since the last look
+                if (volSet >= 0 && volSet != stream) Thread.sleep(600);
+                sameDriver();
+                if (cur != st[0]) Engine.call(au, "setVolume", stream, st[0], pi("vol_ui"));
+                volSet = stream;
+                Engine.log("car volume back to " + st[0] + " (it had " + st[1] + " speed steps)");
+                st[1] = 0;
+                st[2] = st[0];
+                saveVols();
+            }
         } catch (Throwable t) {
             Engine.log("car volume restore: " + t);
         }

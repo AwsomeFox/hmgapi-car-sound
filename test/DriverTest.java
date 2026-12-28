@@ -82,6 +82,7 @@ public final class DriverTest {
         }
 
         void second() {
+            save();
             if (due >= 0 && due-- == 0) load();
         }
 
@@ -104,14 +105,31 @@ public final class DriverTest {
         public Stream getStreamTypeParameter(int stream) { return new Stream(stream); }
 
         public void setVolume(int stream, int v, int ui) {
-            if (stream == 6) db.put("navi_" + loaded, "" + (voice = v));
-            if (stream == 27 && !together) db.put("usb_" + loaded, "" + (usb = v));
-            if (stream == 6 || (stream == 27 && !together)) return;
+            if (System.nanoTime() - setAt > 500000000L) save();
+            toSave.clear();   // the car that saves them together saves half a second later, and only the last one set
+            setAt = System.nanoTime();
+            if (stream == 6) store("navi_", voice = v);
+            else if (stream == 27 && !together) store("usb_", usb = v);
+            else music(v);
+            if (!together) save();
+        }
+
+        final Map<String, String> toSave = new HashMap<String, String>();
+        long setAt;
+
+        void store(String name, int v) { toSave.put(name + loaded, "" + v); }
+
+        void save() {
+            db.putAll(toSave);
+            toSave.clear();
+        }
+
+        void music(int v) {
             volume = v;
-            db.put("v_" + loaded, "" + v);
-            db.put("v_SLOT0_" + loaded, "" + v);
-            if (together) db.put("other_" + loaded, "" + v);
-            if (together) db.put("usb_" + loaded, "" + v);
+            store("v_", v);
+            store("v_SLOT0_", v);
+            if (together) store("other_", v);
+            if (together) store("usb_", v);
         }
 
         public int getVolumeOfVolumeGroup(int g) { return g == 6 ? voice : g == 3 || together ? volume : g == 34 ? usb : Integer.parseInt(db.get("other_" + loaded)); }
@@ -222,6 +240,7 @@ public final class DriverTest {
                 call(amp, "restoreVolume");
                 call(amp, "restore");
             }
+            car.save();
         }
     }
 
@@ -618,6 +637,33 @@ public final class DriverTest {
             r.seconds(20);
             check(what + "another source and the knob: the owner's own at rest", c.volume == 22);
         }
+
+        // the steps in the volume of a source that doesn't play now
+        for (int kind = 0; kind < 3; kind++) {
+            String what = kind == 0 ? "no driver profiles: " : kind == 1 ? "" : "a car that saves its sources' volumes together: ";
+            c = car(kind > 0, true);
+            c.together = kind == 2;
+            r = new Run(c);
+            r.speedMB = 1400;
+            r.seconds(20);
+            c.stream = 6;
+            r.seconds(20);
+            check(what + "a voice at speed: the music's volume keeps its steps", c.volume == 34 && c.voice == 21);
+            r.speedMB = 500;
+            r.seconds(kind == 2 ? 20 : 1);
+            check(what + "slower while the voice speaks: no more steps in the music's than the speed gives", c.volume == 25);
+            r.stop();
+            check(what + "stopped on another source: the steps are off both", c.volume == 20 && c.voice == 7);
+            check(what + "stopped on another source: saved too", c.db.get("v_1").equals("20") && c.db.get("navi_1").equals("7"));
+            check(what + "stopped on another source: nothing left to put back", files());
+        }
+        c = car(true, true);
+        r = new Run(c);
+        r.speedMB = 1400;
+        r.seconds(20);
+        c.setVolume(22, 32, 9);
+        r.stop();
+        check("turned down by 2 just before a stop: the owner's own, without the steps", c.volume == 18);
 
         // the steps are put back in what the car stored for the driver who left
         for (int groups = 0; groups < 2; groups++) {

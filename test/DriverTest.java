@@ -567,6 +567,23 @@ public final class DriverTest {
         new Run(c).seconds(30);
         check("a power cut before the car saved the last step: driver 1's own volume", c.volume == 20);
 
+        // the knob while the steps stay the same, and a power cut
+        for (int d = 0; d < 2; d++) {
+            c = car(d == 1, true);
+            r = new Run(c);
+            r.speedMB = 800;
+            r.seconds(20);
+            c.setVolume(22, 32, 9);
+            r.seconds(2);
+            r = new Run(c);
+            r.speedMB = 800;
+            r.seconds(30);
+            check((d == 1 ? "" : "no driver profiles: ") + "turned up by 4 at speed, and a power cut: no louder", c.volume == 32);
+            r.speedMB = 0;
+            r.seconds(20);
+            check((d == 1 ? "" : "no driver profiles: ") + "turned up by 4 at speed, and a power cut: the owner's own at rest", c.volume == 24);
+        }
+
         // the steps are put back in what the car stored for the driver who left
         for (int groups = 0; groups < 2; groups++) {
             String what = groups == 0 ? "" : "a car that saves its sources' volumes together: ";

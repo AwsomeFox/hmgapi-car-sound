@@ -516,6 +516,7 @@ final class Amp {
             } else if (cur != st[2]) {   // the knob (or the car) moved it: the owner's volume is that, less the steps added
                 st[0] = Math.max(0, cur - st[1]);
                 st[2] = cur;
+                if (st[1] != 0) saveVols();   // after a power cut, ownVolume tells the steps by what was sent last
             }
             boolean muted = Boolean.TRUE.equals(Engine.call(au, "getUserMuteState"));
             int max = Math.max(0, Math.min(pi("max_vol_steps"), pi("vol_cap") - st[0]));

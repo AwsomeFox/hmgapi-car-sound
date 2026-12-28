@@ -271,7 +271,7 @@ final class Amp {
             waiting = true;
             return ready = false;
         }
-        ready = owner.follow(now, cur);
+        ready = owner.follow(now, cur, steps, MAX);
         if (owner.driver != was) {
             Engine.log("driver profile " + owner.driver + (was == Owner.UNKNOWN ? "" : " (it was " + was + "): Car Sound waits for its settings"));
             if (owner.base == null) {
@@ -562,8 +562,7 @@ final class Amp {
         loudT += Math.max(-200, Math.min(200, cfg.loudTreble * share - loudT));
         double wantB = speedB + loudB, wantT = speedT + loudT;
 
-        // the owner changed the tone in the car's Sound settings since Car Sound last set it: that's the new base
-        if (known && owner.changed(cur, steps, MAX)) Engine.log("car tone changed in the car (" + tone(cur) + "): the owner's tone is now " + tone(owner.base));
+        if (known) changed();
 
         int[] test = test(parked);
         testing = test != null;
@@ -625,6 +624,11 @@ final class Amp {
             Engine.audio = null;
             Engine.log("car tone: " + t);
         }
+    }
+
+    /** the owner changed the tone in the car's Sound settings since Car Sound last set it: that's the new base */
+    static void changed() {
+        if (owner.changed(cur, steps, MAX)) Engine.log("car tone changed in the car (" + tone(cur) + "): the owner's tone is now " + tone(owner.base));
     }
 
     /** Car Sound sets the tone from the centre: asked for ("flat"), or it makes the equalizer's shape with the amplifier */

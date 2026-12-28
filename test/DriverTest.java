@@ -342,6 +342,22 @@ public final class DriverTest {
         r.seconds(2).stop();
         tone("treble changed on driver 2: their own bass stays theirs", c.tone(), 8, 10, 12);
 
+        // changed in the last second before the engine stops, or before a switch
+        c = car(true, true);
+        r = new Run(c).seconds(10);
+        c.set(10, 12);
+        r.stop();
+        tone("treble changed just before a stop: it's the owner's, without the boost", c.tone(), 10, 10, 12);
+        c = car(true, true);
+        r = new Run(c).seconds(10);
+        c.set(10, 12);
+        c.switchTo(2);
+        r.seconds(20);
+        tone("treble changed just before a switch: it's driver 1's", c.stored(1), 10, 10, 12);
+        tone("treble changed just before a switch: driver 2 is boosted", c.tone(), 13, 10, 10);
+        r.stop();
+        tone("treble changed just before a switch: driver 2's own", c.stored(2), 8, 10, 10);
+
         // the power cut while boosted
         c = car(true, true);
         new Run(c).seconds(10);

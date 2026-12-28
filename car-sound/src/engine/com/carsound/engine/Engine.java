@@ -208,6 +208,7 @@ public final class Engine {
         }
         restoreDsc();
         Amp.restoreVolume();
+        Amp.changed();
         Amp.restore();
     }
 

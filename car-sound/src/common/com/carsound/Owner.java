@@ -49,13 +49,22 @@ public final class Owner {
      * Once a second, before anything is written.
      * @param now the driver profile the car has, or UNKNOWN
      * @param cur the car's tone, read before now was (null: can't be read)
+     * @param steps what Car Sound added to it, and max the most a control takes
      * @return whether the car's settings are that driver's: false while a switch settles, or when the driver can't be read any more
      */
-    public boolean follow(int now, int[] cur) {
+    public boolean follow(int now, int[] cur, int[] steps, int max) {
         if (now < 0 || now >= DRIVERS) return driver == UNKNOWN;
         if (now != driver) {
             boolean same = driver == UNKNOWN && base != null;   // at work already, and only now told who it is
-            if (driver != UNKNOWN && base != null && sent != null) left.put(driver, new int[][] { sent, base });
+            if (driver != UNKNOWN && base != null && sent != null) {
+                int[] there = car.stored(driver);   // changed in the Sound settings since the last look: still theirs
+                if (there != null) {
+                    // a control at their own value isn't one: the car hadn't stored the boost yet
+                    for (int i = 0; i < there.length; i++) if (there[i] < 0 || there[i] == base[i]) there[i] = sent[i];
+                    if (!Arrays.equals(there, sent)) car.keep(driver, base = without(there, steps, max));
+                }
+                left.put(driver, new int[][] { sent, base });
+            }
             driver = now;
             move(car, now);
             if (!same) {
@@ -102,11 +111,17 @@ public final class Owner {
     /** the tone was changed in the car's Sound settings since Car Sound last set it: the controls that moved are the new base, less the steps Car Sound adds now */
     public boolean changed(int[] cur, int[] steps, int max) {
         if (sent == null || cur == null || Arrays.equals(cur, sent)) return false;
-        base = base.clone();
-        for (int i = 0; i < cur.length; i++) if (cur[i] != sent[i]) base[i] = Math.max(0, Math.min(max, cur[i] - steps[i]));
+        base = without(cur, steps, max);
         car.keep(driver, base);
         sent = cur.clone();
         return true;
+    }
+
+    /** the owner's tone when the car has this one: the controls that aren't as sent, less the steps */
+    private int[] without(int[] tone, int[] steps, int max) {
+        int[] own = base.clone();
+        for (int i = 0; i < own.length; i++) if (tone[i] != sent[i]) own[i] = Math.max(0, Math.min(max, tone[i] - steps[i]));
+        return own;
     }
 
     /** the owner's tone: kept from before, or the one the car has now, kept before Car Sound changes it; null when neither can be read, or it can't be kept */

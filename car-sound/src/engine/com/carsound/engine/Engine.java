@@ -684,8 +684,9 @@ public final class Engine {
                 Object au = audio();
                 if (dscOriginal < 0) dscOriginal = savedDsc();
                 if (dscOriginal < 0) {   // the owner's own setting, kept in a file so a restart can't lose it
-                    dscOriginal = (Integer) call(au, "getSoundSetting", speedComp());
-                    Amp.dsc.keep(Amp.owner.driver, new int[] { dscOriginal });
+                    Amp.dsc.keep(Amp.owner.driver, new int[] { (Integer) call(au, "getSoundSetting", speedComp()) });
+                    dscOriginal = savedDsc();
+                    if (dscOriginal < 0) throw new IllegalStateException("can't keep the owner's setting on the disk");
                 }
                 int on = Amp.profile != null ? Amp.profile.optInt("speed_comp_on", 1) : 1;
                 int value = "off".equals(want) ? 0 : dscOriginal > 0 ? dscOriginal : on;

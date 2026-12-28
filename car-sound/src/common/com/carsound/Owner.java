@@ -26,6 +26,8 @@ public final class Owner {
         int[] kept(int driver);
         /** null: forget it */
         void keep(int driver, int[] own);
+        /** UNKNOWN's file is this driver's: renamed, as that needs no room on the disk */
+        void give(int driver);
         /** for a driver the car doesn't have now; null when it can't be read */
         int[] stored(int driver);
         void store(int driver, int[] value);
@@ -77,10 +79,9 @@ public final class Owner {
 
     /** a setting's files after a switch: the one from before the driver was known (or from 1.0.0) is this driver's, the others' are put back */
     public static void move(Car car, int now) {
-        int[] own = car.kept(UNKNOWN);
-        if (own != null) {
-            if (car.kept(now) == null) car.keep(now, own);
-            car.keep(UNKNOWN, null);
+        if (car.kept(UNKNOWN) != null) {
+            if (car.kept(now) == null) car.give(now);
+            else car.keep(UNKNOWN, null);
         }
         for (int d = 0; d < DRIVERS; d++) if (d != now) putBack(car, d);
     }
@@ -108,12 +109,12 @@ public final class Owner {
         return true;
     }
 
-    /** the owner's tone: kept from before, or the one the car has now, kept before Car Sound changes it; null when neither can be read */
+    /** the owner's tone: kept from before, or the one the car has now, kept before Car Sound changes it; null when neither can be read, or it can't be kept */
     public int[] own(int[] cur) {
         if (base == null) base = car.kept(driver);
         if (base == null && cur != null) {
-            base = cur.clone();
-            car.keep(driver, base);
+            car.keep(driver, cur);
+            if (Arrays.equals(car.kept(driver), cur)) base = cur.clone();
         }
         return base;
     }

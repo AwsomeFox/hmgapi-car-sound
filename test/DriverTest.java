@@ -373,6 +373,26 @@ public final class DriverTest {
         check("1.0.0's volume-state too", c.volume == 17);
         check("1.0.0's files are gone", files());
 
+        // no room on the disk: a file can't be written, but still renamed and deleted
+        c = car(true, true);
+        c.set(8, 13);
+        file("tone-original", "10,10,10");
+        for (int d = 0; d < 3; d++) new File(dir, "tone-original-" + d + ".tmp").mkdir();
+        r = new Run(c).seconds(10);
+        check("a full disk: 1.0.0's record is still there", new File(dir, "tone-original").isFile() || new File(dir, "tone-original-1").isFile());
+        r.stop();
+        tone("a full disk: driver 1's own tone from 1.0.0's record", c.tone(), 10, 10, 10);
+        c = car(true, true);
+        for (int d = 0; d < 3; d++) {
+            new File(dir, "tone-original-" + d + ".tmp").mkdir();
+            new File(dir, "dsc-original-" + d + ".tmp").mkdir();
+        }
+        r = new Run(c);
+        r.set(r.cfg, "dsc", "off");
+        r.seconds(10);
+        tone("a full disk: no boost without a record of the owner's tone", c.tone(), 10, 10, 10);
+        check("a full disk: nor the speed compensation", c.now[47] == 1);
+
         // no driver profiles: as 1.0.0
         c = car(false, true);
         r = new Run(c).seconds(1);

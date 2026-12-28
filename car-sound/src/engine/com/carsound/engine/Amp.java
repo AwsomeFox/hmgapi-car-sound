@@ -216,6 +216,10 @@ final class Amp {
             Engine.write(of(driver), b.toString());
         }
 
+        public void give(int driver) {
+            if (!file.renameTo(of(driver))) Engine.log("can't rename " + file);
+        }
+
         String name(int type, int driver) throws Exception {
             Object au = Engine.audio();
             return own((String) Engine.call(au, "getUserSettingName", type, driver), Engine.call(au, "getUserSettingName", type, (driver + 1) % Owner.DRIVERS), "setting " + type);
@@ -600,7 +604,7 @@ final class Amp {
                 return;
             }
             int[] base = owner.own(cur);   // the owner's own tone, kept in a file so a restart can't lose it
-            if (base == null) throw new IllegalStateException("can't read the car's tone");
+            if (base == null) throw new IllegalStateException("can't read the car's tone, or can't keep it on the disk");
             int[] from = flat(cfg) ? new int[] { CENTRE, CENTRE, CENTRE } : base;
             int[] target = { clamp(from[0] + want[0]), clamp(from[1] + want[1]), clamp(from[2] + want[2]) };
             if (owner.sent == null && java.util.Arrays.equals(target, cur)) owner.sent = target;   // the car has it already

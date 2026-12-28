@@ -36,7 +36,7 @@ public final class DriverTest {
     public static final class Car {
         final Map<String, String> db = new HashMap<String, String>();
         final int[] now = new int[70];
-        int volume, driver = 1, loaded = 1, lag = 1, due = -1, toneWrites, dscWrites, cap = 99;
+        int volume, driver = 1, loaded = 1, lag = 1, due = -1, toneWrites, dscWrites, cap = 99, ampType = 3;
         int switchDuring = -1;   // the driver changes, and is loaded, in the middle of the engine's tick
 
         Car() {
@@ -83,7 +83,7 @@ public final class DriverTest {
 
         // what the engine calls
         public int getUserType() { return driver; }
-        public int getAmpType() { return 3; }
+        public int getAmpType() { return ampType; }
         public int getSoundSetting(int type) { return now[type]; }
         public void setBassMidTreb(int b, int m, int t) { toneWrites++; set(8, b); set(9, m); set(10, t); }
         public void setSound(int type, int v) { dscWrites++; set(type, v); }
@@ -363,6 +363,31 @@ public final class DriverTest {
         c.switchTo(2);
         r.seconds(10);
         tone("the driver can't be read any more: nothing is written", c.stored(2), 8, 10, 10);
+
+        // a power cut while boosted, and the driver or the amplifier type isn't known in the first second
+        for (int late = 0; late < 2; late++) {
+            String what = late == 0 ? "a power cut, the driver told a second late: " : "a power cut, the amplifier type a second late: ";
+            c = car(true, true);
+            r = new Run(c);
+            r.speedMB = 500;
+            r.seconds(10);
+            r = new Run(c);
+            r.speedMB = 500;
+            if (late == 0) ServiceManager.drivers = null;
+            else {
+                c.ampType = -1;
+                Run.field(r.amp, "ampType").set(null, -1);
+            }
+            r.seconds(1);
+            ServiceManager.drivers = c;
+            c.ampType = 3;
+            r.seconds(20);
+            check(what + "the speed steps aren't added twice", c.volume == 25);
+            r.speedMB = 0;
+            r.seconds(20).stop();
+            tone(what + "driver 1's own tone", c.tone(), 10, 10, 10);
+            check(what + "driver 1's own volume", c.volume == 20);
+        }
 
         // the speed compensation
         c = car(true, true);

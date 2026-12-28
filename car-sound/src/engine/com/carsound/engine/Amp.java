@@ -40,7 +40,8 @@ final class Amp {
     static long profileAt = -1;
     static int profileType = -3;
     static int[] cur;          // the car's tone now
-    static final Owner owner = new Owner(new Kept(BASE_FILE, BASS, MIDDLE, TREBLE));   // the owner's tone, and what Car Sound last sent
+    static final Kept bmt = new Kept(BASE_FILE, BASS, MIDDLE, TREBLE);
+    static final Owner owner = new Owner(bmt);   // the owner's tone, and what Car Sound last sent
     static final Kept dsc = new Kept(Engine.DSC_FILE);
     static boolean ready;      // the car's settings are the driver's that owner has: they may be written
     static int[] steps = new int[3];   // the steps Car Sound adds now: bass, mid, treble
@@ -239,13 +240,29 @@ final class Amp {
         }
     }
 
+    static boolean waiting;    // the driver isn't known yet, on a car that has them
+
+    /** something is kept for a driver: the car has driver profiles, whether or not it can say so now */
+    static boolean perDriver() {
+        for (int d = 0; d < Owner.DRIVERS; d++) if (bmt.of(d).isFile() || dsc.of(d).isFile()) return true;
+        loadVols();
+        for (int k : vols.keySet()) if (k >= 1000) return true;
+        return false;
+    }
+
     /** which driver's settings the car has now (and its tone, in cur). False: write nothing, they're being loaded */
     static boolean follow() {
         loadProfile();
         cur = readTone();   // before the driver: a tone loaded after the driver was read would pass for theirs
         int was = owner.driver;
         boolean wasReady = ready;
-        ready = owner.follow(ampType < 0 ? Owner.UNKNOWN : Engine.driver(), cur);
+        int now = ampType < 0 ? Owner.UNKNOWN : Engine.driver();
+        if ((now < 0 || now >= Owner.DRIVERS) && was == Owner.UNKNOWN && perDriver()) {
+            if (!waiting) Engine.log("the driver profile can't be read yet, but there are settings kept per driver: the car's are left as they are until it can");
+            waiting = true;
+            return ready = false;
+        }
+        ready = owner.follow(now, cur);
         if (owner.driver != was) {
             Engine.log("driver profile " + owner.driver + (was == Owner.UNKNOWN ? "" : " (it was " + was + "): Car Sound waits for its settings"));
             if (owner.base == null) {

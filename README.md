@@ -134,7 +134,8 @@ installed copy from the same keys: keep both.
 2. Releases, Draft a new release, tag `v<version>`, Publish.
 
 The Release workflow tests, builds and signs it, makes the NEMESIS packages, and attaches them
-with `SHA256SUMS`. It needs these repository secrets:
+with `SHA256SUMS`. It runs in the `release` environment, which
+only takes `v*` tags. It needs these secrets, the author key in that environment:
 
 | Secret | What |
 | --- | --- |

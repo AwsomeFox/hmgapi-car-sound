@@ -62,11 +62,11 @@ if [ -z "$KEY" ]; then
     java -cp "$HMGAPI_SDK/lib/hmgapi-engine.jar" hmgapi.engine.Signing keygen "$KEY" >/dev/null
     echo "build: signed with a throwaway author key (a test build; pass your HMG-API author key for a release)" >&2
 fi
-cp $M/mod.json $M/settings.json $B/mod/ && cp $M/svc/engine.sh $B/mod/svc/ && cp $M/icon/icon*.png $B/mod/icon/
+cp $M/mod.json $M/settings.json $M/key-handover.json $B/mod/ && cp $M/svc/engine.sh $B/mod/svc/ && cp $M/icon/icon*.png $B/mod/icon/
 java -cp "$HMGAPI_SDK/lib/hmgapi-engine.jar" hmgapi.engine.Signing sign $B/mod "$KEY"
 java -cp "$HMGAPI_SDK/lib/hmgapi-engine.jar" hmgapi.engine.Signing verify $B/mod >/dev/null
 (cd $B/mod && find . -exec touch -t 202601010000 {} + && \
     zip -X -q ../../$ID-$V.zip META-HMGAPI/manifest.json META-HMGAPI/signature \
-        app/CarSound.apk engine.jar svc/engine.sh mod.json settings.json icon/*.png)
+        app/CarSound.apk engine.jar svc/engine.sh mod.json settings.json key-handover.json icon/*.png)
 rm -f out/throwaway.key out/throwaway.key.pub
 (cd out && shasum -a 256 $ID-$V.zip)

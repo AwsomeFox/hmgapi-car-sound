@@ -2,9 +2,10 @@
 # packages: Releases -> Draft a new release -> tag v<version> (the "version" in
 # car-sound/mod.json, and android:versionName in the app's manifest) -> Publish. To build
 # again for an existing release (after a failed run, say): Actions -> Release -> Run
-# workflow, with its tag.
+# workflow, with its tag, both under "Use workflow from" and in the field.
 #
-# Needs three repository secrets (Settings -> Secrets and variables -> Actions):
+# Runs in the "release" environment (Settings -> Environments), which only takes v* tags, so
+# no branch can use the author key. Needs three secrets, the author key in that environment:
 #   HMGAPI_AUTHOR_KEY           the contents of the HMG-API author key file
 #                               (hmgapi.engine.Signing keygen). HMG-API only updates an
 #                               installed mod signed with the same key.
@@ -28,6 +29,7 @@ permissions:
 jobs:
   car-sound:
     runs-on: ubuntu-latest
+    environment: release
     steps:
       - name: Tag
         id: tag
